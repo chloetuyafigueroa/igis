@@ -29,7 +29,7 @@ public class MainActivity extends BridgeActivity {
         cnt=this;
         registerPlugin(AutofillPlugin.class);
         registerPlugin(NativeBridgePlugin.class);
-
+//test
 // Retrieve user preferences
         SharedPreferences prefs = getSharedPreferences(
                 "iGIS_Settings",
