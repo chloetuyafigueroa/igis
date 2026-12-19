@@ -95,7 +95,7 @@ public class GPSTrackerService extends Service {
         mPhoneStatelistener = new MyPhoneStateListener();
         //pHelper = new PlottingHelper(this);
         prefs = PreferenceManager.getDefaultSharedPreferences(this);
-
+        pHelper=new PlottingHelper(this);
         pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyApp::GPSTrackerWakeLock");
         wakeLock.acquire();
@@ -298,7 +298,7 @@ public class GPSTrackerService extends Service {
         return dstCoord;
     }
     private void post(JSONArray jArr, JSONObject jOb) throws JSONException {
-        String url1 = "http://" + prefs.getString("server_ip", "value") + ":8080/Joblist/iGIS?table=gps";
+        String url1 =  prefs.getString("serverUrl", "http://172.21.102.53:8080/Omms/iGIS") + "?table=gps";
         Log.d("url1:",url1);
         Log.d("jArr:",jArr.toString());
         Set<String> members = prefs.getStringSet("team_members", null);

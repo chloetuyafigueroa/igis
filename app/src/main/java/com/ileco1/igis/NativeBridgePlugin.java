@@ -1,26 +1,58 @@
 package com.ileco1.igis;
 
+import static android.content.Context.POWER_SERVICE;
+
+import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.*;
+import android.location.LocationManager;
 import android.net.Uri;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.text.InputType;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
+import android.Manifest;
+import android.content.pm.PackageManager;
 
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+
+import static com.getcapacitor.util.PermissionHelper.hasPermissions;
 import static com.ileco1.igis.MetaData.*;
+
+import androidx.core.content.ContextCompat;
+import androidx.lifecycle.Lifecycle;
+
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+import android.app.Activity;
+import android.app.ActivityManager;
+import android.os.Build;
 
+import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.List;
 
-@CapacitorPlugin(name = "NativeBridge")
+@CapacitorPlugin(
+        name = "NativeBridge",
+        permissions = {
+                @Permission(
+                        alias = "location",
+                        strings = {
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                        }
+                )
+        }
+)
 public class NativeBridgePlugin extends Plugin {
 
     private final NativeUtils utils = new NativeUtils();
@@ -68,6 +100,18 @@ public class NativeBridgePlugin extends Plugin {
         result.put("login", timedIn);
 
         call.resolve(result);
+        if (!hasLocationPermission()) {
+
+            requestPermissionForAlias(
+                    "location",
+                    call,
+                    "locationPermissionCallback"
+            );
+
+            return;
+        }
+
+        startGPSAfterPermission(call);
     }
     @PluginMethod
     public void saveSettings(PluginCall call) {
@@ -164,9 +208,265 @@ public class NativeBridgePlugin extends Plugin {
 
         });
     }
+    @PermissionCallback
+    private void locationPermissionCallback(PluginCall call) {
+
+        if (hasLocationPermission()) {
+
+            Log.d("NativeBridge", "Location permission granted");
+
+            startGPSAfterPermission(call);
+
+        } else {
+
+            Log.e("NativeBridge", "Location permission denied");
+
+            call.reject("Location permission is required.");
+        }
+    }
+    public void init(){
+        Log.d("Joblist","Checking permissions!");
+        MetaData.txd=0;
+        int PERMISSION_ALL = 1;
+        List<String> permissionsList = new ArrayList<>(Arrays.asList(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.READ_CONTACTS,
+                Manifest.permission.SEND_SMS,
+                Manifest.permission.READ_SMS,
+                Manifest.permission.CALL_PHONE,
+                Manifest.permission.RECEIVE_SMS,
+                Manifest.permission.READ_PHONE_STATE
+        ));
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            // Up to Android 10, storage perms still exist
+            permissionsList.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+            permissionsList.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permissionsList.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            permissionsList.add(Manifest.permission.FOREGROUND_SERVICE_LOCATION);
+        }
+
+        String[] PERMISSIONS = permissionsList.toArray(new String[0]);
+
+        checkLocationServices();
+        if (!hasPermissions(getContext(), PERMISSIONS)) {
+            Log.d("Permissions","permissions running!");
+            ActivityCompat.requestPermissions(this.getActivity(), PERMISSIONS, PERMISSION_ALL);
+        }
+
+        if (!isIgnoringBatteryOptimizations()) {
+            // Ask the user to whitelist the app for battery optimization
+            requestBatteryOptimizations();
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this.getActivity(),
+                        new String[]{Manifest.permission.POST_NOTIFICATIONS}, 101);
+            }
+        }
+
+    }
+    private void checkLocationServices() {
+
+        LocationManager locationManager =
+                (LocationManager) getContext()
+                        .getSystemService(Context.LOCATION_SERVICE);
+
+        if (locationManager == null) {
+            MetaData.locationpermission = false;
+            return;
+        }
+
+        boolean isLocationEnabled =
+                locationManager.isProviderEnabled(
+                        LocationManager.GPS_PROVIDER
+                ) ||
+                        locationManager.isProviderEnabled(
+                                LocationManager.NETWORK_PROVIDER
+                        );
+
+        MetaData.locationpermission = isLocationEnabled;
+
+        if (!isLocationEnabled) {
+
+            if (getActivity() != null) {
+                getActivity().runOnUiThread(() ->
+                        showLocationServicesAlert()
+                );
+            }
+        }
+    }
+    private void showLocationServicesAlert() {
+
+        Activity activity = getActivity();
+
+        if (activity == null) {
+            return;
+        }
+
+        activity.runOnUiThread(() -> {
+
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                return;
+            }
+
+            new AlertDialog.Builder(activity)
+                    .setTitle("Enable Location Services")
+                    .setMessage(
+                            "Location services are required for this app " +
+                                    "to function properly. Please enable location services."
+                    )
+                    .setPositiveButton("Go to Settings", (dialog, which) -> {
+
+                        Intent intent = new Intent(
+                                Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                        );
+
+                        activity.startActivity(intent);
+
+                    })
+                    .setNegativeButton("Cancel", (dialog, which) -> {
+
+                        dialog.cancel();
+
+                    })
+                    .create()
+                    .show();
+        });
+    }
+    private boolean isIgnoringBatteryOptimizations() {
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return true;
+        }
+
+        Context context = getContext();
+
+        String packageName = context.getPackageName();
+
+        PowerManager powerManager =
+                (PowerManager) context.getSystemService(
+                        Context.POWER_SERVICE
+                );
+
+        return powerManager != null &&
+                powerManager.isIgnoringBatteryOptimizations(
+                        packageName
+                );
+    }
+    private static final int REQUEST_BATTERY_OPTIMIZATION = 1001;
+    @SuppressLint("BatteryLife")
+    private void requestBatteryOptimizations() {
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return;
+        }
+
+        Activity activity = getActivity();
+
+        if (activity == null || isIgnoringBatteryOptimizations()) {
+            return;
+        }
+
+        activity.runOnUiThread(() -> {
+
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                return;
+            }
+
+            try {
+
+                Intent intent = new Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+                );
+
+                intent.setData(
+                        Uri.parse("package:" + activity.getPackageName())
+                );
+
+                activity.startActivity(intent);
+
+            } catch (ActivityNotFoundException | SecurityException e) {
+
+                Log.e("NativeBridge",
+                        "Unable to request battery optimization exemption", e);
+
+                Intent intent = new Intent(
+                        Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
+                );
+
+                if (intent.resolveActivity(activity.getPackageManager()) != null) {
+                    activity.startActivity(intent);
+                }
+            }
+        });
+    }
     private void login(){
         System.out.println("log-in successful!");
-        gpst.startService(new Intent(MainActivity.cnt, GPSTrackerService.class));
+        init();
+        MetaData.timedIn=true;
 
+        Intent intent = new Intent(
+                getContext(),
+                GPSTrackerService.class
+        );
+
+        ContextCompat.startForegroundService(
+                getContext(),
+                intent
+        );
+
+
+    }
+    private void startGPSAfterPermission(PluginCall call) {
+
+        try {
+
+            if (getActivity() == null ||
+                    !getActivity().getLifecycle()
+                            .getCurrentState()
+                            .isAtLeast(Lifecycle.State.STARTED)) {
+
+                call.reject("Open the app to start GPS tracking.");
+                return;
+            }
+
+            login();
+
+            JSObject result = new JSObject();
+
+            result.put("success", true);
+            result.put("message", "GPS service start requested");
+
+            call.resolve(result);
+
+        } catch (Exception e) {
+
+            Log.e("NativeBridge", "GPS start error", e);
+
+            call.reject("Unable to start GPS service", e);
+        }
+    }
+    private boolean hasLocationPermission() {
+
+        return ContextCompat.checkSelfPermission(
+                getContext(),
+                Manifest.permission.ACCESS_FINE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+                ||
+
+                ContextCompat.checkSelfPermission(
+                        getContext(),
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
 }
